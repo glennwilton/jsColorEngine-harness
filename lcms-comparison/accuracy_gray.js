@@ -23,6 +23,16 @@
  * independent CMS opens the file, agrees what it means, and converts through
  * it to the same numbers.
  *
+ * THE REFERENCE IS LITTLE CMS WITH ITS OPTIMISER OFF. By default lcms
+ * replaces a gray transform with a pre-sampled curve, and for a linear gray
+ * profile going to sRGB that curve is up to 10 levels out near black, where
+ * the sRGB curve is steepest: gray 1 comes back as 6 where the sRGB formula
+ * gives 13. Built with cmsFLAGS_NOOPTIMIZE the same library gives 13, and so
+ * does jsColorEngine, at every one of the 256 inputs. Comparing against the
+ * optimised build failed this oracle on lcms's own rounding. The last column
+ * shows how far the optimised build is from the unoptimised one, so that
+ * figure stays in view.
+ *
  * Run: cd harness/lcms-comparison && node accuracy_gray.js
  */
 import path from 'path';
@@ -34,6 +44,8 @@ import {
     TYPE_GRAY_8,
     TYPE_RGB_8,
     INTENT_RELATIVE_COLORIMETRIC,
+    cmsFLAGS_NOOPTIMIZE,
+    cmsFLAGS_NOCACHE,
 } from 'lcms-wasm';
 
 const __d  = path.dirname(fileURLToPath(import.meta.url));
@@ -59,9 +71,10 @@ console.log('==============================================================');
 console.log(' profiles : ' + path.relative(ROOT, PROFILE_DIR) + ' (written by src/encodeICC.js)');
 console.log(' input    : 0..255, every step');
 console.log(' workflow : gray -> sRGB, relative colorimetric');
+console.log(' reference: lcms-wasm with cmsFLAGS_NOOPTIMIZE (see the header)');
 console.log('');
-console.log('  profile                          kernel     exact%   <=1LSB%   max   mean');
-console.log('  -------------------------------  ---------  ------   -------   ---   -----');
+console.log('  profile                          kernel     exact%   <=1LSB%   max   mean   lcms optimised, max from reference');
+console.log('  -------------------------------  ---------  ------   -------   ---   -----   ----------------------------------');
 
 const files = fs.readdirSync(PROFILE_DIR).filter(f => /^synthetic_gray.*\.icc$/.test(f)).sort();
 if(!files.length){
@@ -81,13 +94,21 @@ for(const file of files){
         continue;
     }
     const xf = lcms.cmsCreateTransform(lcmsGray, TYPE_GRAY_8, srgb, TYPE_RGB_8,
-                                       INTENT_RELATIVE_COLORIMETRIC, 0);
-    if(!xf){
+                                       INTENT_RELATIVE_COLORIMETRIC,
+                                       cmsFLAGS_NOOPTIMIZE | cmsFLAGS_NOCACHE);
+    const xfOptimised = lcms.cmsCreateTransform(lcmsGray, TYPE_GRAY_8, srgb, TYPE_RGB_8,
+                                                INTENT_RELATIVE_COLORIMETRIC, 0);
+    if(!xf || !xfOptimised){
         console.log('  ' + file.padEnd(33) + 'lcms COULD NOT BUILD A TRANSFORM');
         worstMax = 999;
         continue;
     }
     const ref = lcms.cmsDoTransform(xf, input, N);
+    const optimised = lcms.cmsDoTransform(xfOptimised, input, N);
+    let optimisedMax = 0;
+    for(let i = 0; i < N * 3; i++){
+        optimisedMax = Math.max(optimisedMax, Math.abs(ref[i] - optimised[i]));
+    }
 
     // ---- jsColorEngine ----------------------------------------------------
     const gray = new Profile();
@@ -112,13 +133,14 @@ for(const file of files){
         + (exact / (N * 3) * 100).toFixed(2).padStart(6)
         + (within1 / (N * 3) * 100).toFixed(2).padStart(10)
         + String(max).padStart(6)
-        + (sum / (N * 3)).toFixed(4).padStart(8));
+        + (sum / (N * 3)).toFixed(4).padStart(8)
+        + String(optimisedMax).padStart(6));
 }
 
 console.log('');
 if(worstMax > 1){
-    console.log('  FAIL — more than 1 LSB from lcms somewhere above.');
+    console.log('  FAIL — more than 1 LSB from unoptimised lcms somewhere above.');
     process.exit(1);
 }
-console.log('  All within 1 LSB of Little CMS, through profiles this engine wrote.');
+console.log('  All within 1 LSB of unoptimised Little CMS, through profiles this engine wrote.');
 console.log('');
