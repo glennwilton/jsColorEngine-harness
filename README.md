@@ -66,6 +66,30 @@ different profiles, you are testing your own set, which is equally valid.
 reference file records the version that wrote it in `LCMS_VERSION`, with the reason
 in `NOTE` if it was pinned.
 
+## Damaged files
+
+`node fuzz/run.js` damages profiles and image files on purpose and checks the engine
+copes: a damaged file must end in a refused load or a clear `Error`, never a hang, a
+crash, an out-of-memory exit or NaN as a colour.
+
+| Kind | What it does |
+|---|---|
+| `byte` | One byte set to `0x00`, `0x01` or `0xFF`, swept over the header, the tag table and the first 52 bytes of every tag |
+| `scatter` | 2, 8 or 64 random bytes changed, half aimed at the structure and half anywhere |
+| `burst` | A run of 16 or 256 bytes zeroed or randomised |
+| `truncate` | The file cut at every tag boundary, either side of it, and at random lengths |
+| `container` | The same for JPEG, TIFF and PNG files, loaded with the embedded-profile search on |
+
+It is deterministic. Every random choice comes from a generator seeded by `--seed`,
+the file name, the kind of damage and the round, so the same command gives the same
+cases on any machine. Each case has a name, and a failure is replayed on its own with
+`--case "<name>"`; add `--write damaged.icc` to keep the bytes for a regression test.
+
+By default it uses the files the engine commits in `__tests__`. `--profiles <folder>`
+adds any folder, so a licensed set can be used without being in this repository.
+Cases run in a child process, because a hang cannot be caught any other way. The
+header of `fuzz/run.js` has the full list of options and what counts as a failure.
+
 ## Speed
 
 `node reproduce.js` runs the full comparison and throughput session and writes to
@@ -81,6 +105,7 @@ engine repository.
 |---|---|
 | `lcms_compat/` | Comparison runner, stimuli, stage-level pixel probe |
 | `oracle/` | Reference generator and the `lcms-wasm` comparison |
+| `fuzz/` | Damaged-file test: byte sweep, random damage, truncation |
 | `lcms-comparison/` | Image-path accuracy and speed against `lcms-wasm` |
 | `lcms_c/` | Native Little CMS speed harness |
 | `release_matrix/` | Full speed matrix behind the published tables |
